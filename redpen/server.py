@@ -11,6 +11,7 @@ import binascii
 import hmac
 import json
 import re
+import sys
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
@@ -175,7 +176,17 @@ def make_handler(store: Store):
     return Handler
 
 
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def handle_error(self, request, client_address):
+        # A tablet that sleeps or leaves the page drops its connections;
+        # that is normal and not worth a traceback.
+        if isinstance(sys.exc_info()[1], (ConnectionError, TimeoutError)):
+            return
+        super().handle_error(request, client_address)
+
+
 def make_server(store: Store, host: str, port: int) -> ThreadingHTTPServer:
-    server = ThreadingHTTPServer((host, port), make_handler(store))
-    server.daemon_threads = True
+    server = Server((host, port), make_handler(store))
     return server
