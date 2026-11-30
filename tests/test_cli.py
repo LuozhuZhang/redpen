@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest import mock
 
 from redpen import cli
+from redpen.link import typeset_queued
 from redpen.cli import main
 from redpen.render import title_from
 from redpen.store import Store
@@ -51,13 +52,13 @@ class CliTest(unittest.TestCase):
             self.assertEqual(cli.lan_addresses(), ["192.168.1.120", "10.0.0.5"])
 
     def test_wait_gives_up_after_the_timeout(self):
-        doc = self.store.create(self.store.new_id(), "t", "s", [png()])
+        doc = self.store.add(self.store.new_id(), "t", "s", [png()])
         code, _, err = run("--home", str(self.home), "wait", doc.id, "--timeout", "0.2", "--interval", "0.05")
         self.assertEqual(code, 2)
         self.assertIn("still waiting", err)
 
     def test_wait_prints_only_the_marked_pages(self):
-        doc = self.store.create(self.store.new_id(), "t", "s", [png(), png(), png()])
+        doc = self.store.add(self.store.new_id(), "t", "s", [png(), png(), png()])
         self.store.submit_review(doc.id, {1: png(), 2: png(), 3: png()}, [3])
         code, out, _ = run("--home", str(self.home), "wait", doc.id)
         self.assertEqual(code, 0)
@@ -66,7 +67,7 @@ class CliTest(unittest.TestCase):
         self.assertNotIn("review/1.png", out)
 
     def test_wait_says_when_nothing_was_marked(self):
-        doc = self.store.create(self.store.new_id(), "t", "s", [png()])
+        doc = self.store.add(self.store.new_id(), "t", "s", [png()])
         self.store.submit_review(doc.id, {1: png()}, [])
         code, out, _ = run("--home", str(self.home), "show", doc.id)
         self.assertEqual(code, 0)
@@ -77,26 +78,42 @@ class CliTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("no document", err)
 
-    @unittest.skipUnless(shutil.which("typst"), "Typst is not installed")
-    def test_send_typesets_pages(self):
+    def test_send_queues_without_typesetting(self):
         source = Path(self.tmp.name) / "plan.md"
-        long = "\n\n".join(f"Paragraph {i}: 中文也可以。" + " word" * 60 for i in range(30))
-        source.write_text(f"# Long plan\n\n{long}\n")
+        source.write_text("Intro\n\n# The plan\n\nStep one.\n")
         code, out, err = run("--home", str(self.home), "send", str(source))
         self.assertEqual(code, 0, err)
         doc = self.store.list()[0]
-        self.assertEqual(doc.title, "Long plan")
-        self.assertGreater(doc.pages, 1)
+        self.assertEqual((doc.title, doc.status, doc.pages), ("The plan", "queued", 0))
         self.assertIn(f"redpen wait {doc.id}", out)
-        for n in range(1, doc.pages + 1):
-            self.assertTrue(self.store.page_path(doc.id, n).read_bytes().startswith(b"\x89PNG"))
+        code, out, _ = run("--home", str(self.home), "show", doc.id)
+        self.assertIn("Waiting for a hub: The plan", out)
+
+    def test_wait_reports_a_document_the_hub_could_not_typeset(self):
+        doc = self.store.queue(self.store.new_id(), "t", "s")
+        self.store.fail(doc.id, "Typst is not installed")
+        code, _, err = run("--home", str(self.home), "wait", doc.id)
+        self.assertEqual(code, 1)
+        self.assertIn("could not typeset", err)
+
+    def test_wait_gives_up_after_its_timeout(self):
+        doc = self.store.queue(self.store.new_id(), "t", "s")
+        code, _, err = run("--home", str(self.home), "wait", doc.id, "--timeout", "0.2", "--interval", "0.05")
+        self.assertEqual(code, 2)
+        self.assertIn("waiting for a hub to pick it up", err)
 
     @unittest.skipUnless(shutil.which("typst"), "Typst is not installed")
-    def test_send_shows_images_as_their_description(self):
-        source = Path(self.tmp.name) / "plan.md"
-        source.write_text("# With a picture\n\n![the architecture](diagram.png)\n\n![](x.png)\n")
-        code, _, err = run("--home", str(self.home), "send", str(source))
-        self.assertEqual(code, 0, err)
+    def test_the_hub_typesets_its_own_queue(self):
+        long = "\n\n".join(f"Paragraph {i}: 中文也可以。" + " word" * 60 for i in range(30))
+        a = self.store.queue(self.store.new_id(), "Long plan", f"# Long plan\n\n{long}\n")
+        b = self.store.queue(self.store.new_id(), "Picture",
+                             "# Picture\n\n![the architecture](diagram.png)\n\n![](x.png)\n")
+        typeset_queued(self.store, lambda line: None)
+        a, b = self.store.get(a.id), self.store.get(b.id)
+        self.assertEqual((a.status, b.status), ("on tablet", "on tablet"))
+        self.assertGreater(a.pages, 1)
+        for n in range(1, a.pages + 1):
+            self.assertTrue(self.store.page_path(a.id, n).read_bytes().startswith(b"\x89PNG"))
 
     def test_send_refuses_an_empty_file(self):
         source = Path(self.tmp.name) / "empty.md"

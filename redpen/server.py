@@ -11,13 +11,17 @@ import binascii
 import hmac
 import json
 import re
+import socket
 import sys
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 from urllib.parse import parse_qs, urlsplit
 
-from .store import AlreadyReviewed, Store, StoreError
+from .link import short_name
+from .store import ON_TABLET, REVIEWED, AlreadyReviewed, Store, StoreError
+
+VISIBLE = (ON_TABLET, REVIEWED)
 
 MAX_BODY = 64 * 1024 * 1024
 STATIC = {
@@ -37,6 +41,16 @@ def _static(name: str) -> bytes:
 
 def make_handler(store: Store):
     key = store.token()
+    here = short_name(socket.gethostname())
+
+    def public(doc) -> dict:
+        return {**doc.to_json(), "from": short_name(doc.origin) if doc.origin else here}
+
+    def visible(doc_id: str):
+        doc = store.get(doc_id)
+        if doc.status not in VISIBLE:
+            raise StoreError(f"no document {doc_id}")
+        return doc
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "redpen"
@@ -124,15 +138,16 @@ def make_handler(store: Store):
             if VIEW_RE.match(path):
                 return self._send(200, _static("doc.html"), "text/html; charset=utf-8")
             if path == "/api/docs":
-                return self._json(200, {"docs": [d.to_json() for d in store.list()]})
+                return self._json(200, {"docs": [public(d) for d in store.list() if d.status in VISIBLE]})
 
             try:
                 m = DOC_RE.match(path)
                 if m:
-                    return self._json(200, store.get(m.group(1)).to_json())
+                    return self._json(200, public(visible(m.group(1))))
                 m = PAGE_RE.match(path)
                 if m:
                     doc_id, kind, n = m.group(1), m.group(2), int(m.group(3))
+                    visible(doc_id)
                     file = store.page_path(doc_id, n, reviewed=(kind == "review"))
                     if not file.is_file():
                         return self._error(404, "Not reviewed yet.")

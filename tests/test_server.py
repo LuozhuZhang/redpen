@@ -21,7 +21,7 @@ class ServerTest(unittest.TestCase):
         self.port = self.server.server_address[1]
         self.cookie = f"redpen_key_{self.port}"
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
-        self.doc = self.store.create(self.store.new_id(), "A plan", "# A plan\n", [png(), png()])
+        self.doc = self.store.add(self.store.new_id(), "A plan", "# A plan\n", [png(), png()])
 
     def tearDown(self):
         self.server.shutdown()
@@ -45,6 +45,17 @@ class ServerTest(unittest.TestCase):
             "ink": ink,
         })
         return self.request("POST", f"/api/docs/{self.doc.id}/review", body, {"Content-Type": content_type})
+
+    def test_the_inbox_shows_only_typeset_documents_and_where_they_came_from(self):
+        queued = self.store.queue(self.store.new_id(), "Not typeset", "# x\n")
+        remote = self.store.add(self.store.new_id(), "Remote", "# r\n", [png()], origin="gpu-box.example.om")
+        res, body = self.request("GET", "/api/docs")
+        docs = {d["id"]: d for d in json.loads(body)["docs"]}
+        self.assertNotIn(queued.id, docs)
+        self.assertEqual(docs[remote.id]["from"], "gpu-box")
+        self.assertTrue(docs[self.doc.id]["from"])
+        res, _ = self.request("GET", f"/api/docs/{queued.id}")
+        self.assertEqual(res.status, 404)
 
     def test_everything_needs_the_key(self):
         res, body = self.request("GET", "/api/docs", key=False)
@@ -126,7 +137,7 @@ class ServerTest(unittest.TestCase):
         res, _ = self.request("POST", f"/api/docs/{self.doc.id}/review", "not json",
                               {"Content-Type": "application/json"})
         self.assertEqual(res.status, 400)
-        self.assertEqual(self.store.get(self.doc.id).status, "pending")
+        self.assertEqual(self.store.get(self.doc.id).status, "on tablet")
 
 
 if __name__ == "__main__":

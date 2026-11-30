@@ -46,8 +46,8 @@ function inbox() {
   function row(doc) {
     const reviewed = doc.status === "reviewed";
     const meta = reviewed
-      ? `${plural(doc.pages, "page")} · sent back ${ago(doc.reviewed_at)}`
-      : `${plural(doc.pages, "page")} · arrived ${ago(doc.created)}`;
+      ? `From ${doc.from} · ${plural(doc.pages, "page")} · sent back ${ago(doc.reviewed_at)}`
+      : `From ${doc.from} · ${plural(doc.pages, "page")} · arrived ${ago(doc.created)}`;
     return el("a", { class: `doc ${reviewed ? "reviewed" : "pending"}`, href: `/d/${doc.id}` },
       el("span", { class: "dot" }),
       el("div", { class: "body" }, el("div", { class: "name" }, doc.title), el("div", { class: "meta" }, meta)),
@@ -104,7 +104,7 @@ async function documentView() {
 
   if (doc.status === "reviewed") {
     const marked = doc.ink_pages.length
-      ? `Your marks on ${plural(doc.ink_pages.length, "page")} went back to your agent ${ago(doc.reviewed_at)}.`
+      ? `Your marks on ${plural(doc.ink_pages.length, "page")} went back to your agent on ${doc.from} ${ago(doc.reviewed_at)}.`
       : `You approved this as written, ${ago(doc.reviewed_at)}.`;
     main.append(notice(marked));
     for (let n = 1; n <= doc.pages; n++) {
@@ -375,7 +375,7 @@ class Editor {
     if (this.sending || this.pages.some((p) => !p.ready)) return;
     const ink = this.pages.filter((p) => p.strokes.length).map((p) => p.n);
     const question = ink.length
-      ? `Send your marks on ${plural(ink.length, "page")} back to your agent?`
+      ? `Send your marks on ${plural(ink.length, "page")} back to your agent on ${this.doc.from}?`
       : "You haven't marked anything. Approve this document as written?";
     if (!confirm(question)) return;
 

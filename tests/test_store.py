@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from redpen.store import AlreadyReviewed, Store, StoreError, REVIEWED
+from redpen.store import AlreadyReviewed, Store, StoreError, FAILED, ON_TABLET, QUEUED, REVIEWED
 
 from .helpers import png
 
@@ -19,7 +19,7 @@ class StoreTest(unittest.TestCase):
 
     def make(self, pages=2):
         doc_id = self.store.new_id()
-        return self.store.create(doc_id, "A plan", "# A plan\n", [png() for _ in range(pages)])
+        return self.store.add(doc_id, "A plan", "# A plan\n", [png() for _ in range(pages)])
 
     def test_create_then_list_newest_first(self):
         first = self.make()
@@ -29,6 +29,35 @@ class StoreTest(unittest.TestCase):
         self.assertTrue(self.store.page_path(first.id, 2).is_file())
         self.assertEqual(self.store.source_path(first.id).read_text(), "# A plan\n")
 
+    def test_a_queued_document_moves_to_the_tablet_once(self):
+        doc = self.store.queue(self.store.new_id(), "A plan", "# A plan\n")
+        self.assertEqual((doc.status, doc.pages), (QUEUED, 0))
+        with self.assertRaises(StoreError):
+            self.store.submit_review(doc.id, {}, [])
+        self.assertEqual(self.store.accept(doc.id, 3).status, ON_TABLET)
+        self.assertEqual(self.store.accept(doc.id, 5).pages, 3)  # said again on reconnect
+        with self.assertRaises(StoreError):
+            self.store.accept(doc.id, 0)
+
+    def test_a_document_the_hub_cannot_typeset_fails(self):
+        doc = self.store.queue(self.store.new_id(), "A plan", "# A plan\n")
+        self.assertEqual(self.store.fail(doc.id, "no Typst").status, FAILED)
+        self.assertEqual(self.store.get(doc.id).error, "no Typst")
+        with self.assertRaises(StoreError):
+            self.store.typeset(doc.id, [png()])
+
+    def test_the_hub_marks_a_review_returned_only_after_it_exists(self):
+        doc = self.make(pages=1)
+        with self.assertRaises(StoreError):
+            self.store.mark_returned(doc.id)
+        self.store.submit_review(doc.id, {1: png()}, [])
+        self.assertTrue(self.store.mark_returned(doc.id).returned)
+
+    def test_an_id_is_used_once(self):
+        doc = self.make(pages=1)
+        with self.assertRaises(StoreError):
+            self.store.add(doc.id, "again", "s", [png()])
+
     def test_rejects_ids_that_are_not_ids(self):
         for bad in ("../etc", "x", "20261130-185706-FBCD", "20261130-185706-fbcd/.."):
             with self.assertRaises(StoreError):
@@ -36,9 +65,9 @@ class StoreTest(unittest.TestCase):
 
     def test_rejects_pages_that_are_not_png(self):
         with self.assertRaises(StoreError):
-            self.store.create(self.store.new_id(), "t", "s", [b"GIF89a"])
+            self.store.add(self.store.new_id(), "t", "s", [b"GIF89a"])
         with self.assertRaises(StoreError):
-            self.store.create(self.store.new_id(), "t", "s", [])
+            self.store.add(self.store.new_id(), "t", "s", [])
 
     def test_page_numbers_are_checked(self):
         doc = self.make(pages=1)

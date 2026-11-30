@@ -9,13 +9,15 @@ import re
 import socket
 import subprocess
 import sys
+import threading
 import time
 from datetime import datetime
 from pathlib import Path
 
 from . import __version__
-from .render import RenderError, render_pages, title_from
-from .store import REVIEWED, Store, StoreError
+from .link import MachineLink, run_machine_side, typeset_queued
+from .render import RenderError, title_from
+from .store import FAILED, QUEUED, REVIEWED, Store, StoreError
 
 DEFAULT_PORT = 8787
 
@@ -74,10 +76,8 @@ def cmd_send(store: Store, args) -> int:
         print("redpen: the document is empty", file=sys.stderr)
         return 1
     title = args.title or title_from(source, fallback)
-    doc_id = store.new_id()
-    pages = render_pages(source, title, doc_id)
-    doc = store.create(doc_id, title, source, pages)
-    print(f"Sent: {doc.title} ({doc.pages} page{'s' if doc.pages != 1 else ''})")
+    doc = store.queue(store.new_id(), title, source)
+    print(f"Sent: {doc.title}")
     print(f"ID:   {doc.id}")
     print(f"Next: redpen wait {doc.id}")
     return 0
@@ -105,19 +105,33 @@ def cmd_wait(store: Store, args) -> int:
         if doc.status == REVIEWED:
             print(describe_review(store, doc.id))
             return 0
+        if doc.status == FAILED:
+            print(f"redpen: the hub could not typeset {doc.id}: {doc.error}", file=sys.stderr)
+            return 1
         if deadline is not None and time.monotonic() >= deadline:
-            print(f"redpen: {doc.id} is still waiting for review after {args.timeout:g}s",
+            where = "for a hub to pick it up" if doc.status == QUEUED else "for review"
+            print(f"redpen: {doc.id} is still waiting {where} after {args.timeout:g}s",
                   file=sys.stderr)
             return 2
         time.sleep(args.interval)
+
+
+STATE = {
+    QUEUED: "waiting for a hub",
+    "on tablet": "on the tablet",
+    REVIEWED: "reviewed",
+    FAILED: "failed",
+}
 
 
 def cmd_show(store: Store, args) -> int:
     doc = store.get(args.id)
     if doc.status == REVIEWED:
         print(describe_review(store, doc.id))
+    elif doc.status == FAILED:
+        print(f"Failed: {doc.title} ({doc.id}): {doc.error}")
     else:
-        print(f"Waiting: {doc.title} ({doc.id}), {doc.pages} pages")
+        print(f"{STATE[doc.status].capitalize()}: {doc.title} ({doc.id})")
     return 0
 
 
@@ -128,8 +142,8 @@ def cmd_list(store: Store, args) -> int:
         return 0
     for d in docs:
         when = datetime.fromtimestamp(d.created).strftime("%Y-%m-%d %H:%M")
-        state = "reviewed" if d.status == REVIEWED else "waiting "
-        print(f"{d.id}  {state}  {when}  {d.title}")
+        source = f"  from {d.origin}" if d.origin else ""
+        print(f"{d.id}  {STATE.get(d.status, d.status):<17}  {when}  {d.title}{source}")
     return 0
 
 
@@ -137,6 +151,19 @@ def cmd_link(store: Store, args) -> int:
     for link in links(store, args.port, args.lan):
         print(link)
     return 0
+
+
+def log(line: str) -> None:
+    print(f"{datetime.now():%H:%M:%S}  {line}", flush=True)
+
+
+def start_typesetting(store: Store) -> None:
+    def loop() -> None:
+        while True:
+            typeset_queued(store, log)
+            time.sleep(1.0)
+
+    threading.Thread(target=loop, name="typeset", daemon=True).start()
 
 
 def cmd_serve(store: Store, args) -> int:
@@ -157,7 +184,12 @@ def cmd_serve(store: Store, args) -> int:
         print("Only this computer can connect. Add --lan to reach it from a tablet on your Wi-Fi.")
     elif not lan_addresses():
         print("Couldn't find this computer's address on your network; use it in place of 127.0.0.1.")
+    if args.machine:
+        print(f"Collecting documents over Open Machine from: {', '.join(args.machine)}")
     print("Press Ctrl-C to stop.")
+    start_typesetting(store)
+    for machine in args.machine:
+        MachineLink(store, machine, log).start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:
@@ -167,13 +199,17 @@ def cmd_serve(store: Store, args) -> int:
     return 0
 
 
+def cmd_link_session(store: Store, args) -> int:
+    return run_machine_side(store)
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="redpen", description=__doc__)
     p.add_argument("--version", action="version", version=f"redpen {__version__}")
     p.add_argument("--home", type=Path, help="where documents are kept (default: $REDPEN_HOME or ~/.redpen)")
     sub = p.add_subparsers(dest="command", required=True, metavar="command")
 
-    s = sub.add_parser("send", help="typeset a Markdown file and put it in the tablet's inbox")
+    s = sub.add_parser("send", help="put a Markdown file in the tablet's inbox")
     s.add_argument("file", help="a Markdown file, or - for standard input")
     s.add_argument("--title", help="the title (default: the first heading)")
     s.set_defaults(func=cmd_send)
@@ -197,6 +233,13 @@ def build_parser() -> argparse.ArgumentParser:
         s.add_argument("--lan", action="store_true", help="listen on the local network, not only this computer")
         s.add_argument("--port", type=int, default=DEFAULT_PORT, help=f"(default: {DEFAULT_PORT})")
         s.set_defaults(func=func)
+        if name == "serve":
+            s.add_argument("--machine", action="append", default=[], metavar="HOST",
+                           help="also collect documents from this Open Machine host, such as "
+                                "gpu-box.om (repeat for more machines)")
+
+    s = sub.add_parser("_link")  # what `serve --machine` runs on each machine
+    s.set_defaults(func=cmd_link_session)
     return p
 
 

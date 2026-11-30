@@ -23,9 +23,11 @@ The user reads your document on a tablet, marks it up with a pen, and taps
    redpen send plan.md
    ```
 
-   It prints the document's ID. The tablet shows it only while
-   `redpen serve --lan` runs on this computer; if the user says it hasn't
-   appeared, ask them to start it and open the link it prints on the tablet.
+   It prints the document's ID. The user's hub, a computer running
+   `redpen serve`, collects it over Open Machine and shows it on their
+   tablet. If `redpen wait` keeps waiting and the user says nothing has
+   appeared, ask them to add this machine to the hub with
+   `--machine <this machine>.om`.
 3. Tell the user, in one line, that the document is on the tablet.
 4. Wait for the review. Run this in the background, so the user can keep
    talking to you meanwhile:
@@ -35,7 +37,8 @@ The user reads your document on a tablet, marks it up with a pen, and taps
    ```
 
 5. When it returns, read **every image path it lists** with your file-reading
-   tool. Pages it does not list have no marks.
+   tool. Pages it does not list have no marks. If it fails because the hub
+   could not typeset the document, fix the Markdown it names and send again.
 
 ## Reading the marks
 
