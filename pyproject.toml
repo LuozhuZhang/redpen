@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "redpen"
+dynamic = ["version"]
+description = "Review your agent's documents with a pen on a tablet."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.scripts]
+redpen = "redpen.cli:main"
+
+[tool.setuptools]
+packages = ["redpen"]
+
+[tool.setuptools.dynamic]
+version = { attr = "redpen.__version__" }
+
+[tool.setuptools.package-data]
+redpen = ["template.typ", "static/*"]
