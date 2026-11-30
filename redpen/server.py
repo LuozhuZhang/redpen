@@ -105,7 +105,10 @@ def make_handler(store: Store):
                 return self._send(200, _static(name), STATIC[name])
 
             if url.query and self._key_in_query(url.query):
-                cookie = (f"{self._cookie_name()}={key}; Path=/; HttpOnly; SameSite=Strict; "
+                # Lax, not Strict: the link is often tapped in another app, and
+                # Strict would hold the cookie back on the redirect that follows.
+                # Other sites still cannot post a review: POSTs need JSON.
+                cookie = (f"{self._cookie_name()}={key}; Path=/; HttpOnly; SameSite=Lax; "
                           f"Max-Age={60 * 60 * 24 * 365}")
                 return self._send(303, b"", "text/plain", {"Location": path, "Set-Cookie": cookie})
 

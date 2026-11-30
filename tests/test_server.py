@@ -69,7 +69,7 @@ class ServerTest(unittest.TestCase):
         cookie = res.getheader("Set-Cookie")
         self.assertIn(f"{self.cookie}={self.key}", cookie)
         self.assertIn("HttpOnly", cookie)
-        self.assertIn("SameSite=Strict", cookie)
+        self.assertIn("SameSite=Lax", cookie)
         res, _ = self.request("GET", "/?key=wrong", key=False)
         self.assertEqual(res.status, 401)
 
